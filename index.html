@@ -123,7 +123,7 @@
   function resize() {
     W = Math.max(1, window.innerWidth || 0);
     H = Math.max(1, window.innerHeight || 0);
-    DPR = clamp(window.devicePixelRatio || 1, 1, 2);
+    DPR = clamp(window.devicePixelRatio || 1, 1, (W * H > 2800000) ? 1.5 : 2);
     canvas.width = Math.round(W * DPR);
     canvas.height = Math.round(H * DPR);
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
@@ -401,13 +401,25 @@
   };
 
   // ---------- particles ----------
+  var evictCursor = 0;                       // round-robin slot for O(1) eviction
+  function initPart(p) {
+    p.age = 0; p.a = 1;
+    p.twP = rand(0, TAU);
+  }
   function addPart(p) {
     if (parts.length >= MAX_PARTS) {
       if (!p.priority) return;            // protect text formations: drop new confetti first
-      parts.shift();
+      for (var tries = 0; tries < 10; tries++) {
+        evictCursor = (evictCursor + 1) % parts.length;
+        if (!parts[evictCursor].priority) {
+          initPart(p);
+          parts[evictCursor] = p;
+          return;
+        }
+      }
+      return;                             // every slot is priority: drop
     }
-    p.age = 0; p.a = 1;
-    p.twP = rand(0, TAU);
+    initPart(p);
     parts.push(p);
   }
   function addFlash(x, y, big) {
@@ -457,14 +469,14 @@
         life: rand(0.25, 0.55), drag: 2.2, grav: 0.35,
         size: rand(0.0022, 0.004) * S, tail: 0.05,
         color: pick(['#ffd76a', '#ff9d2e', '#fff6da', '#ff7a1a']),
-        tw: 0.7, twF: rand(18, 30), mode: 'fly'
+        tw: 0.7, twF: rand(18, 30), mode: 'fly', dot: true
       });
     }
     if (Math.random() < 0.3) {               // occasional bright pop
       addPart({
         x: r.x, y: r.y + 2, vx: rand(-0.1, 0.1) * S, vy: rand(0, 0.1) * S,
         life: 0.3, drag: 1.5, grav: 0.3, size: 0.005 * S, tail: 0.03,
-        color: '#ffffff', tw: 0.9, twF: 26, mode: 'fly'
+        color: '#ffffff', tw: 0.9, twF: 26, mode: 'fly', dot: true
       });
     }
   }
@@ -578,7 +590,7 @@
         life: rand(0.6, 1.2), drag: 2.0, grav: 0.35,
         size: rand(0.0016, 0.0026) * S, tail: 0.02,
         color: pick(['#ffffff', '#ffe9b8', '#ffd76a']),
-        tw: 1.0, twF: rand(20, 34), mode: 'fly'
+        tw: 1.0, twF: rand(20, 34), mode: 'fly', dot: true
       });
     }
   }
@@ -614,8 +626,13 @@
         if (img[(py * offW + px) * 4 + 3] > 128) pts.push([px, py]);
       }
     }
-    var cap = big ? 2600 : 1500;                    // subsample dense words
-    while (pts.length > cap) pts.splice((Math.random() * pts.length) | 0, 1);
+    var cap = big ? 2000 : 1200;                    // subsample dense words
+    if (pts.length > cap) {                         // even stride keeps glyphs legible
+      var stride = pts.length / cap;
+      var picked = [];
+      for (var si = 0; si < cap; si++) picked.push(pts[Math.floor(si * stride)]);
+      pts = picked;
+    }
     var kx = W / offW, ky = H / offH;
     var mapped = pts.map(function (p) { return [p[0] * kx, p[1] * ky]; });
     return { pts: mapped, cx: cxx * kx, cy: cyy * ky, fontPx: fontPx * kx };
@@ -635,7 +652,7 @@
         var col = pal[(Math.random() * pal.length) | 0];
         if (L === 1) col = pick(PAL.prism);         // 2027 prismatic layer
         if (L === 2) col = '#ffffff';               // 2027 white-hot core
-        var skip = L > 0 && Math.random() < 0.55;
+        var skip = L > 0 && Math.random() < 0.62;
         if (skip) continue;
         addPart({
           x: sample.bx + rand(-4, 4), y: sample.by + rand(-4, 4),
@@ -646,10 +663,16 @@
           tail: 0.03, color: col, tw: 0.45, twF: rand(6, 12),
           mode: 'form', ft: 0, formDur: formDur * rand(0.85, 1.1),
           hold: hold * rand(0.9, 1.1), flyLife: o.flyLife || rand(2.2, 3.4),
-          dragRamp: !!o.dragRamp, priority: true
+          dragRamp: !!o.dragRamp, priority: true, dot: true
         });
       }
     }
+    addPart({ // one soft halo behind the whole word (a single cheap sprite)
+      x: sample.cx, y: sample.cy, vx: 0, vy: 0,
+      life: formDur + hold + 0.4, drag: 0, grav: 0,
+      size: 0.05 * S, color: pal[0], glow: true, tail: 0, tw: 0, twF: 0,
+      mode: 'fly', priority: true
+    });
   }
 
   // Dedicated shell: a rocket climbs to just under the word, then the word blooms.
@@ -916,6 +939,13 @@
         ctx.drawImage(glowSprite(p.color), p.x - gs, p.y - gs, gs * 2, gs * 2);
         continue;
       }
+      if (p.dot) {                                 // cheap dot: one rect, no stroke, no halo
+        ctx.globalAlpha = p.a;
+        ctx.fillStyle = p.color;
+        var ds = Math.max(1.2, p.size * 1.7);
+        ctx.fillRect(p.x - ds / 2, p.y - ds / 2, ds, ds);
+        continue;
+      }
       ctx.globalAlpha = p.a;
       ctx.strokeStyle = p.color;
       ctx.lineWidth = Math.max(0.8, p.size);
@@ -954,9 +984,9 @@
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     var drawn = 0, i, p;
-    for (i = 0; i < parts.length && drawn < 380; i += 2) {
+    for (i = 0; i < parts.length && drawn < 300; i += 3) {
       p = parts[i];
-      if (p.y > waterTop || p.a < 0.08 || p.glow) continue;
+      if (p.y > waterTop || p.a < 0.12 || p.glow) continue;
       var ry = waterTop + (waterTop - p.y) * 0.30;
       if (ry < waterTop || ry >= H) continue;
       var depth = (ry - waterTop) / Math.max(1, H - waterTop);
