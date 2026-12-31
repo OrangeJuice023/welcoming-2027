@@ -137,7 +137,7 @@
     horizonY = H * 0.86;
     waterTop = horizonY;
     G = 0.45 * S;                        // gravity follows viewport scale
-    MAX_PARTS = S < 600 ? 1700 : (S < 1000 ? 3200 : 4500);
+    MAX_PARTS = S < 600 ? 2200 : (S < 1000 ? 3200 : 4500);
     buildBackground();
     buildTwinkles();
   }
@@ -593,8 +593,14 @@
         try {
         this.ctx = new AC();
         this.master = this.ctx.createGain();
-        this.master.gain.value = 0.45;
-        this.master.connect(this.ctx.destination);
+        this.master.gain.value = 0.5;
+        var comp = this.ctx.createDynamicsCompressor();
+        comp.threshold.value = -18;
+        comp.ratio.value = 6;
+        comp.attack.value = 0.003;
+        comp.release.value = 0.24;
+        this.master.connect(comp);
+        comp.connect(this.ctx.destination);
         var len = this.ctx.sampleRate;
         this.noiseBuf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
         var d = this.noiseBuf.getChannelData(0);
@@ -616,19 +622,56 @@
       o.type = 'sine';
       o.frequency.setValueAtTime(rand(420, 560), t);
       o.frequency.exponentialRampToValueAtTime(rand(1200, 1600), t + dur);
+      var lfo = this.ctx.createOscillator(), lg = this.ctx.createGain();
+      lfo.frequency.value = 28;                              // thin warble
+      lg.gain.value = 45;
+      lfo.connect(lg); lg.connect(o.frequency);
+      lfo.start(t); lfo.stop(t + dur + 0.02);
       g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(0.12, t + dur * 0.55);
+      g.gain.exponentialRampToValueAtTime(0.10, t + dur * 0.55);
       g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
       o.connect(g); g.connect(this.master);
       o.start(t); o.stop(t + dur + 0.02);
+      var n = this.ctx.createBufferSource(), ng = this.ctx.createGain();   // breath
+      var f = this.ctx.createBiquadFilter();
+      n.buffer = this.noiseBuf; n.loop = true;
+      f.type = 'bandpass'; f.frequency.value = 1400; f.Q.value = 2;
+      ng.gain.setValueAtTime(0.0001, t);
+      ng.gain.exponentialRampToValueAtTime(0.03, t + dur * 0.5);
+      ng.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      n.connect(f); f.connect(ng); ng.connect(this.master);
+      n.start(t); n.stop(t + dur + 0.02);
     },
-    boom: function (big, delay) {
+    pop: function () {                               // soft mortar thump at launch
+      if (!this.on || !this.ctx) return;
+      var t = this.ctx.currentTime;
+      var o = this.ctx.createOscillator(), g = this.ctx.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(95, t);
+      o.frequency.exponentialRampToValueAtTime(45, t + 0.14);
+      g.gain.setValueAtTime(0.16, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+      o.connect(g); g.connect(this.master);
+      o.start(t); o.stop(t + 0.2);
+    },
+    boom: function (big, delay, crack) {
       if (!this.on || !this.ctx) return;
       var now = this.ctx.currentTime;
       if (now - this.lastBoom < 0.09) return;   // one thump max per 90 ms
       this.lastBoom = now;
       var t = now + (delay || 0);               // distant shells arrive late, like real sound
-      var o = this.ctx.createOscillator(), g = this.ctx.createGain();
+      crack = (crack === undefined) ? 1 : crack;
+      var tr = this.ctx.createBufferSource(), tg = this.ctx.createGain();  // sharp break
+      var hf = this.ctx.createBiquadFilter();
+      tr.buffer = this.noiseBuf;
+      tr.playbackRate.value = rand(0.9, 1.4);
+      hf.type = 'highpass'; hf.frequency.value = 1100;
+      tg.gain.setValueAtTime(0.0001, t);
+      tg.gain.exponentialRampToValueAtTime(0.30 + 0.45 * crack, t + 0.005);
+      tg.gain.exponentialRampToValueAtTime(0.0001, t + (big ? 0.16 : 0.11));
+      tr.connect(hf); hf.connect(tg); tg.connect(this.master);
+      tr.start(t); tr.stop(t + 0.25);
+      var o = this.ctx.createOscillator(), g = this.ctx.createGain();      // chest thump
       o.type = 'sine';
       o.frequency.setValueAtTime(big ? 130 : 100, t);
       o.frequency.exponentialRampToValueAtTime(30, t + 0.45);
@@ -636,16 +679,24 @@
       g.gain.exponentialRampToValueAtTime(0.0001, t + 0.55);
       o.connect(g); g.connect(this.master);
       o.start(t); o.stop(t + 0.6);
-      var n = this.ctx.createBufferSource(), ng = this.ctx.createGain();
+      var so = this.ctx.createOscillator(), sg = this.ctx.createGain();    // sub roll
+      so.type = 'sine';
+      so.frequency.setValueAtTime(55, t);
+      so.frequency.exponentialRampToValueAtTime(26, t + 0.5);
+      sg.gain.setValueAtTime(0.22, t);
+      sg.gain.exponentialRampToValueAtTime(0.0001, t + 0.55);
+      so.connect(sg); sg.connect(this.master);
+      so.start(t); so.stop(t + 0.6);
+      var n = this.ctx.createBufferSource(), ng = this.ctx.createGain();   // powder tail
       var f = this.ctx.createBiquadFilter();
       n.buffer = this.noiseBuf; n.loop = true;
       f.type = 'lowpass';
       f.frequency.setValueAtTime(900, t);
       f.frequency.exponentialRampToValueAtTime(80, t + 0.4);
       ng.gain.setValueAtTime(0.35, t);
-      ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
+      ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
       n.connect(f); f.connect(ng); ng.connect(this.master);
-      n.start(t); n.stop(t + 0.5);
+      n.start(t); n.stop(t + 0.55);
     },
     crackle: function (n, spread, delay) {
       if (!this.on || !this.ctx) return;
@@ -653,20 +704,35 @@
       if (now - this.lastCrackle < 0.15) return;
       this.lastCrackle = now;
       var t0 = now + (delay || 0);
+      n = Math.min(n, 26);
       for (var i = 0; i < n; i++) {
-        (function (self, dt) {
+        (function (self, dt, loud) {
           var t = t0 + dt;
           var src = self.ctx.createBufferSource(), g = self.ctx.createGain();
           var f = self.ctx.createBiquadFilter();
           src.buffer = self.noiseBuf;
-          src.playbackRate.value = rand(0.8, 1.6);
-          f.type = 'highpass'; f.frequency.value = rand(2500, 5000);
+          src.playbackRate.value = rand(0.5, 2.5);
+          f.type = 'bandpass';
+          f.frequency.value = rand(1400, 6500);
+          f.Q.value = 1.2;
+          var peak = 0.04 + 0.26 * loud * loud;      // mostly faint, few loud pops
           g.gain.setValueAtTime(0.0001, t);
-          g.gain.exponentialRampToValueAtTime(rand(0.05, 0.16), t + 0.008);
-          g.gain.exponentialRampToValueAtTime(0.0001, t + rand(0.03, 0.07));
+          g.gain.exponentialRampToValueAtTime(peak, t + 0.003);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + rand(0.02, 0.06));
           src.connect(f); f.connect(g); g.connect(self.master);
           src.start(t, rand(0, 0.5), 0.1);
-        })(this, rand(0, spread));
+          if (Math.random() < 0.2) {                 // occasional flutter echo
+            var t2 = t + rand(0.02, 0.045);
+            var src2 = self.ctx.createBufferSource(), g2 = self.ctx.createGain();
+            src2.buffer = self.noiseBuf;
+            src2.playbackRate.value = rand(0.6, 2.0);
+            g2.gain.setValueAtTime(0.0001, t2);
+            g2.gain.exponentialRampToValueAtTime(peak * 0.5, t2 + 0.003);
+            g2.gain.exponentialRampToValueAtTime(0.0001, t2 + 0.03);
+            src2.connect(f); f.connect(g2); g2.connect(self.master);
+            src2.start(t2, rand(0, 0.5), 0.08);
+          }
+        })(this, rand(0, spread), Math.random());
       }
     }
   };
@@ -728,6 +794,7 @@
       hue: o.hue || pick(PAL.gold),
       onBoom: o.onBoom, size: o.size || 1
     });
+    sfx.pop();
     sfx.whistle(Tfly * 0.9);
   }
   function spawnTrail(r) {
@@ -797,7 +864,7 @@
     var dist = clamp((H - y) / H, 0, 1) * 0.18;
     addFlash(x, y, size >= 1.1);
     addSmoke(x, y, 3, 0.02 * S);
-    sfx.boom(size >= 1.1, dist);
+    sfx.boom(size >= 1.1, dist, 1);
     delays.push({ t: T + 0.5, fn: function () {   // delayed crackle halo
       burstCrackle(x, y, size); sfx.crackle(14, 0.7, dist);
     } });
@@ -829,8 +896,8 @@
     var wdist = clamp((H - y) / H, 0, 1) * 0.18;
     addFlash(x, y, false);
     addSmoke(x, y, 4, 0.025 * S);
-    sfx.boom(false, wdist);
-    delays.push({ t: T + rand(1.2, 1.8), fn: function () { sfx.crackle(8, 1.0, wdist); } });
+    sfx.boom(false, wdist, 0.4);
+    delays.push({ t: T + rand(1.2, 1.8), fn: function () { sfx.crackle(6, 1.2, wdist); } });
   }
 
   // Thin Saturn ring for finale accents.
@@ -850,7 +917,7 @@
     }
     var rdist = clamp((H - y) / H, 0, 1) * 0.18;
     addFlash(x, y, false);
-    sfx.boom(false, rdist);
+    sfx.boom(false, rdist, 0.8);
   }
 
   // Fine glitter embers that hang, twinkle and burn out.
@@ -900,7 +967,8 @@
         if (img[(py * offW + px) * 4 + 3] > 128) pts.push([px, py]);
       }
     }
-    var cap = big ? 2000 : 1200;                    // subsample dense words
+    var smallScreen = S < 600;
+    var cap = big ? (smallScreen ? 1400 : 2000) : (smallScreen ? 800 : 1200);
     if (pts.length > cap) {                         // even stride keeps glyphs legible
       var stride = pts.length / cap;
       var picked = [];
@@ -926,7 +994,7 @@
         var col = pal[(Math.random() * pal.length) | 0];
         if (L === 1) col = pick(PAL.prism);         // 2027 prismatic layer
         if (L === 2) col = '#ffffff';               // 2027 white-hot core
-        var skip = L > 0 && Math.random() < 0.62;
+        var skip = L > 0 && Math.random() < (S < 600 ? 0.72 : 0.62);
         if (skip) continue;
         addPart({
           x: sample.bx + rand(-4, 4), y: sample.by + rand(-4, 4),
@@ -964,7 +1032,7 @@
         addFlash(x, sample.cy, true);
         addSmoke(x, sample.cy, 5, 0.03 * S);
         var wdist = clamp((H - sample.cy) / H, 0, 1) * 0.18;
-        sfx.boom(true, wdist);
+        sfx.boom(true, wdist, 1);
         delays.push({
           t: T + (o.formDur || 1.0) + 0.4,
           fn: function () { sfx.crackle(o.big ? 22 : 12, 1.2, wdist); }
@@ -1107,6 +1175,7 @@
         else if (p.mode === 'hold' && p.ft >= p.hold) {
           p.mode = 'fly'; p.age = 0; p.life = p.flyLife;   // release to gravity
           p.vx *= 0.25; p.vy *= 0.25;
+          p.priority = false;                              // old embers yield to the next word
         }
         p.a = 1;
       } else {
