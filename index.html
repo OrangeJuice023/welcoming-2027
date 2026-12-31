@@ -55,9 +55,49 @@
   #soundBtn.attn { animation: soundPulse 1.6s ease-in-out 3; }
   @keyframes soundPulse { 0%, 100% { opacity: 0.85; } 50% { opacity: 1; border-color: rgba(159, 216, 255, 0.8); } }
   #musicFile { display: none; }
+  #loader {
+    position: fixed; inset: 0; z-index: 50;
+    display: flex; align-items: center; justify-content: center;
+    padding: 24px; text-align: center;
+    background: linear-gradient(rgba(1, 2, 10, 0.93), rgba(4, 10, 30, 0.78));
+    transition: opacity 1.2s ease, visibility 0s 1.2s;
+  }
+  #loader.hide { opacity: 0; visibility: hidden; pointer-events: none; }
+  .l-box { max-width: min(640px, 92vw); }
+  .l-eyebrow {
+    margin: 0 0 14px; color: rgba(200, 214, 255, 0.55);
+    font-size: 12px; letter-spacing: 0.22em; text-transform: uppercase;
+  }
+  .l-stars { margin: 0 0 18px; }
+  .l-stars span {
+    display: inline-block; width: 5px; height: 5px; border-radius: 50%;
+    background: #ffd76a; margin: 0 7px; opacity: 0.3;
+    animation: lTwinkle 1.8s ease-in-out infinite;
+  }
+  .l-stars span:nth-child(2) { animation-delay: 0.6s; background: #fff6da; }
+  .l-stars span:nth-child(3) { animation-delay: 1.2s; background: #ff9d2e; }
+  @keyframes lTwinkle {
+    0%, 100% { opacity: 0.25; transform: scale(0.8); }
+    50% { opacity: 1; transform: scale(1.25); }
+  }
+  .l-greet {
+    margin: 0; color: #f2f5ff; font-weight: 300;
+    font-size: clamp(22px, 5vw, 38px); line-height: 1.45; letter-spacing: 0.01em;
+  }
+  .l-from {
+    margin: 14px 0 26px; color: #ffd76a;
+    font-size: clamp(15px, 2.6vw, 19px); font-style: italic; letter-spacing: 0.04em;
+  }
+  #loadBar {
+    width: min(320px, 70vw); height: 2px; margin: 0 auto;
+    background: rgba(150, 170, 255, 0.18); border-radius: 2px; overflow: hidden;
+  }
+  #loadFill { width: 0%; height: 100%; background: #ffd76a; border-radius: 2px; }
   @media (prefers-reduced-motion: reduce) {
     #replay, #hint { transition: none; }
     #soundBtn.attn { animation: none; }
+    #loader { transition: none; }
+    .l-stars span { animation: none; opacity: 0.8; }
   }
 </style>
 </head>
@@ -71,6 +111,15 @@
   <button id="soundBtn" class="pill" type="button">Sound: Off</button>
 </div>
 <input id="musicFile" type="file" accept="audio/*">
+<div id="loader">
+  <div class="l-box">
+    <p class="l-eyebrow">Seaside, Manila Bay</p>
+    <p class="l-stars"><span></span><span></span><span></span></p>
+    <h1 class="l-greet">Wishing you guys a happy new year</h1>
+    <p class="l-from">&mdash; Gervi</p>
+    <div id="loadBar"><div id="loadFill"></div></div>
+  </div>
+</div>
 <script>
 'use strict';
 /* Happy New Year 2027 — cinematic fireworks show.
@@ -84,6 +133,8 @@
   var musicBtn = document.getElementById('musicBtn');
   var musicFile = document.getElementById('musicFile');
   var hintEl = document.getElementById('hint');
+  var loaderEl = document.getElementById('loader');
+  var loaderFill = document.getElementById('loadFill');
 
   var reducedMotion = (typeof matchMedia === 'function') &&
     matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -115,6 +166,7 @@
   var MAX_PARTS = 3000;
   var T = 0;                             // global clock (seconds)
   var showT = 0;                         // choreography clock (seconds)
+  var loading = true, loadT = 0;         // 10 s loading screen gates the show
   var phase = 'show';                    // 'show' | 'free'
   var skyFlash = 0;
   var BG = null;                         // pre-rendered static backdrop
@@ -1116,7 +1168,7 @@
   // ---------- simulation (all dt-normalized; identical at 60/120/144 Hz) ----------
   function update(dt) {
     var i;
-    if (phase === 'show') {
+    if (!loading && phase === 'show') {
       showT += dt;
       for (i = 0; i < events.length; i++) {
         if (!events[i].fired && showT >= events[i].t) {
@@ -1387,6 +1439,14 @@
     var dt = Math.min((now - last) / 1000, 0.05);
     last = now;
     T += dt;
+    if (loading) {
+      loadT += dt;
+      loaderFill.style.width = Math.min(100, loadT / 10 * 100) + '%';
+      if (loadT >= 10) {
+        loading = false;
+        loaderEl.classList.add('hide');
+      }
+    }
     update(dt);
     render();
   }
@@ -1403,6 +1463,7 @@
     });
   }
   canvas.addEventListener('pointerdown', function (e) {
+    if (loading) return;
     tapSky(e.clientX, e.clientY);
   });
   // Extra safety for older mobile browsers that lack pointer events.
