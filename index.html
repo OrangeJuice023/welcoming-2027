@@ -4,6 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Happy New Year 2027 — Fireworks</title>
+<meta name="theme-color" content="#01020a">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230a1a3d'/%3E%3Cg stroke='%23ffd76a' stroke-width='3' stroke-linecap='round'%3E%3Cpath d='M32 8v10M32 46v10M8 32h10M46 32h10M15 15l7 7M42 42l7 7M49 15l-7 7M22 42l-7 7'/%3E%3C/g%3E%3Ccircle cx='32' cy='32' r='5' fill='%23fff6da'/%3E%3C/svg%3E">
 <style>
   * { box-sizing: border-box; }
   html, body {
@@ -50,9 +52,12 @@
   #replay.show { opacity: 1; pointer-events: auto; transform: translateX(-50%) translateY(0); }
   #corner { position: fixed; right: 14px; bottom: 14px; display: flex; gap: 8px; }
   #corner .pill { padding: 8px 13px; font-size: 12px; opacity: 0.85; }
+  #soundBtn.attn { animation: soundPulse 1.6s ease-in-out 3; }
+  @keyframes soundPulse { 0%, 100% { opacity: 0.85; } 50% { opacity: 1; border-color: rgba(159, 216, 255, 0.8); } }
   #musicFile { display: none; }
   @media (prefers-reduced-motion: reduce) {
     #replay, #hint { transition: none; }
+    #soundBtn.attn { animation: none; }
   }
 </style>
 </head>
@@ -580,11 +585,12 @@
 
   // ---------- synthesized sound (Web Audio, no audio files) ----------
   var sfx = {
-    ctx: null, master: null, noiseBuf: null, on: false,
+    ctx: null, master: null, noiseBuf: null, on: false, lastBoom: -9, lastCrackle: -9,
     ensure: function () {
       var AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return false;
       if (!this.ctx) {
+        try {
         this.ctx = new AC();
         this.master = this.ctx.createGain();
         this.master.gain.value = 0.45;
@@ -593,6 +599,7 @@
         this.noiseBuf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
         var d = this.noiseBuf.getChannelData(0);
         for (var i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+        } catch (e) { this.ctx = null; return false; }
       }
       if (this.ctx.state === 'suspended') this.ctx.resume();
       return true;
@@ -615,9 +622,12 @@
       o.connect(g); g.connect(this.master);
       o.start(t); o.stop(t + dur + 0.02);
     },
-    boom: function (big) {
+    boom: function (big, delay) {
       if (!this.on || !this.ctx) return;
-      var t = this.ctx.currentTime;
+      var now = this.ctx.currentTime;
+      if (now - this.lastBoom < 0.09) return;   // one thump max per 90 ms
+      this.lastBoom = now;
+      var t = now + (delay || 0);               // distant shells arrive late, like real sound
       var o = this.ctx.createOscillator(), g = this.ctx.createGain();
       o.type = 'sine';
       o.frequency.setValueAtTime(big ? 130 : 100, t);
@@ -637,9 +647,12 @@
       n.connect(f); f.connect(ng); ng.connect(this.master);
       n.start(t); n.stop(t + 0.5);
     },
-    crackle: function (n, spread) {
+    crackle: function (n, spread, delay) {
       if (!this.on || !this.ctx) return;
-      var t0 = this.ctx.currentTime;
+      var now = this.ctx.currentTime;
+      if (now - this.lastCrackle < 0.15) return;
+      this.lastCrackle = now;
+      var t0 = now + (delay || 0);
       for (var i = 0; i < n; i++) {
         (function (self, dt) {
           var t = t0 + dt;
@@ -781,11 +794,12 @@
         tw: 0.8, twF: rand(14, 22), mode: 'fly'
       });
     }
+    var dist = clamp((H - y) / H, 0, 1) * 0.18;
     addFlash(x, y, size >= 1.1);
     addSmoke(x, y, 3, 0.02 * S);
-    sfx.boom(size >= 1.1);
+    sfx.boom(size >= 1.1, dist);
     delays.push({ t: T + 0.5, fn: function () {   // delayed crackle halo
-      burstCrackle(x, y, size); sfx.crackle(14, 0.7);
+      burstCrackle(x, y, size); sfx.crackle(14, 0.7, dist);
     } });
   }
 
@@ -812,10 +826,11 @@
         color: pick(['#fff6da', '#ffe9b8']), tw: 0.6, twF: 12, mode: 'fly'
       });
     }
+    var wdist = clamp((H - y) / H, 0, 1) * 0.18;
     addFlash(x, y, false);
     addSmoke(x, y, 4, 0.025 * S);
-    sfx.boom(false);
-    delays.push({ t: T + rand(1.2, 1.8), fn: function () { sfx.crackle(8, 1.0); } });
+    sfx.boom(false, wdist);
+    delays.push({ t: T + rand(1.2, 1.8), fn: function () { sfx.crackle(8, 1.0, wdist); } });
   }
 
   // Thin Saturn ring for finale accents.
@@ -833,8 +848,9 @@
         color: color, tw: 0.3, twF: 10, mode: 'fly'
       });
     }
+    var rdist = clamp((H - y) / H, 0, 1) * 0.18;
     addFlash(x, y, false);
-    sfx.boom(false);
+    sfx.boom(false, rdist);
   }
 
   // Fine glitter embers that hang, twinkle and burn out.
@@ -947,10 +963,11 @@
         spawnWord(sample, pal, o);
         addFlash(x, sample.cy, true);
         addSmoke(x, sample.cy, 5, 0.03 * S);
-        sfx.boom(true);
+        var wdist = clamp((H - sample.cy) / H, 0, 1) * 0.18;
+        sfx.boom(true, wdist);
         delays.push({
           t: T + (o.formDur || 1.0) + 0.4,
-          fn: function () { sfx.crackle(o.big ? 22 : 12, 1.2); }
+          fn: function () { sfx.crackle(o.big ? 22 : 12, 1.2, wdist); }
         });
       }
     });
@@ -1326,6 +1343,7 @@
 
   replayBtn.addEventListener('click', function () { resetShow(); });
   soundBtn.addEventListener('click', function () {
+    soundBtn.classList.remove('attn');
     var on = sfx.toggle();
     soundBtn.textContent = on ? 'Sound: On' : 'Sound: Off';
   });
@@ -1358,6 +1376,7 @@
   });
   resize();
   buildShow();
+  if (!reducedMotion) soundBtn.classList.add('attn');
   requestAnimationFrame(frame);
 })();
 </script>
